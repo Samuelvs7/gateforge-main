@@ -21,6 +21,7 @@ const IC = {
   fx: '<path d="M8 20c2 0 2-3 3-8s1-8 4-8M7 10h7"/><path d="m15 14 5 6M20 14l-5 6"/>', rev: '<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/>', book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/>',
   q: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>', bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>', more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 11 7.6-4M8.2 13l7.6 4"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', back: '<path d="M15 5l-7 7 7 7"/>', moon: '<path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/>', tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
   key: '<rect x="3" y="7" width="18" height="11" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/>', imp: '<path d="M12 4v10M12 19h.01"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/>',
   dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', up: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>', print: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><rect x="7" y="14" width="10" height="7"/>'
@@ -157,7 +158,7 @@ function htmlToMd(html) {
 }
 
 /* ---------------- state ---------------- */
-const st = { notes: new Map(), sel: null, view: 'all', q: '', sort: 'updated', limit: 40, user: null, sync: 'local', syncMsg: '', prefs: null, loaded: false, root: null, pane: 'list', fs: false };
+const st = { notes: new Map(), sel: null, view: 'all', q: '', sort: 'updated', limit: 40, user: null, sync: 'local', syncMsg: '', prefs: null, loaded: false, root: null, pane: 'list', fs: false, meta: (() => { try { return localStorage.np_meta === '1'; } catch (e) { return false; } })() };
 const DEF_PREFS = { cats: [], font: 'sans', size: 16, daily: { on: false, time: '20:00' }, t: 0 };
 const owner = () => (st.user ? st.user.id : '');
 const visible = () => [...st.notes.values()].filter(n => (n.owner || '') === owner());
@@ -184,7 +185,8 @@ function client() {
     let cfg = null; try { cfg = JSON.parse(localStorage.getItem('np_cfg') || 'null'); } catch (e) {}
     if (!cfg) { const r = await fetch('/api/public-config'); if (!r.ok) throw new Error('config'); cfg = await r.json(); localStorage.setItem('np_cfg', JSON.stringify(cfg)); }
     await loadScript('/vendor/supabase.js');
-    sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'gf-notes-auth' } });
+    sb = window.GFAuth ? await window.GFAuth.client() : window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'gf-notes-auth' } });
+    if (window.GFAcctBoot) window.GFAcctBoot(true);
     sb.auth.onAuthStateChange((ev, session) => {
       if (ev === 'PASSWORD_RECOVERY') setTimeout(newPasswordDialog, 50);
       const u = session ? session.user : null; if ((u && u.id) !== (st.user && st.user.id)) { onUser(u); }
@@ -340,6 +342,16 @@ function upcomingHtml() {
 }
 function htmlText(h) { const d = new DOMParser().parseFromString('<body>' + h, 'text/html').body; for (const e of d.querySelectorAll('p,li,h1,h2,h3,pre,tr,blockquote,br,div')) e.append(' '); return d.textContent.replace(/\s+/g, ' ').trim().slice(0, 900000); }
 function curNote() { return st.sel ? st.notes.get(st.sel) : null; }
+function metaSum(n) {
+  if (st.meta) return '';
+  const bits = [esc(n.category), esc((KINDS.find(k => k[0] === n.kind) || [0, ''])[1] || '')];
+  if (n.topic) bits.push(esc(n.topic));
+  for (const r of (n.gate_refs || []).slice(0, 2)) bits.push('GATE ' + esc(r.y) + (r.q ? ' Q' + esc(r.q) : ''));
+  for (const t of (n.tags || []).slice(0, 3)) bits.push('#' + esc(t));
+  if (n.reminder_at) bits.push('⏰ ' + esc(new Date(n.reminder_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })));
+  if (n.revise_on) bits.push('📅 ' + esc(new Date(n.revise_on + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })));
+  return `<button type="button" class="np-sum" data-np="meta" title="Show note details">${bits.filter(Boolean).join(' · ')} <em>▾ details</em></button>`;
+}
 function paintEditor() {
   const E = st.root && $('.np-ed', st.root); if (!E) return;
   const n = curNote();
@@ -354,15 +366,16 @@ function paintEditor() {
    <button class="np-ib ${n.pinned ? 'on' : ''}" data-np="flag" data-f="pinned" title="Pin note">${ic('pin')}</button>
    <button class="np-ib ${n.important ? 'on' : ''}" data-np="flag" data-f="important" title="Mark as Important">${ic('star')}</button>
    <button class="np-ib ${n.last_minute ? 'on' : ''}" data-np="flag" data-f="last_minute" title="Add to Last-minute revision">${ic('bolt')}</button>
+   <button class="np-ib np-dt ${st.meta ? 'on' : ''}" data-np="meta" title="Note details: subject, topic, GATE Q, tags, reminders" aria-expanded="${st.meta}">${ic('sliders')}</button>
    <button class="np-ib" data-np="share" title="Share link">${ic('share')}</button>
    <button class="np-ib" data-np="fs" title="Full screen (Ctrl+Shift+F)">${ic('full')}</button>
    <button class="np-ib" data-np="theme" title="Dark / light theme">${ic('moon')}</button>
    <button class="np-ib" data-np="more" title="More actions">${ic('more')}</button></div>
-  <div class="np-meta"><select id="npCat" aria-label="Subject" ${ro ? 'disabled' : ''}>${catOpts}</select><select id="npKind" aria-label="Note type" ${ro ? 'disabled' : ''}>${kindOpts}</select>
+  ${metaSum(n)}<div class="np-details"${st.meta ? '' : ' hidden'}><div class="np-meta"><select id="npCat" aria-label="Subject" ${ro ? 'disabled' : ''}>${catOpts}</select><select id="npKind" aria-label="Note type" ${ro ? 'disabled' : ''}>${kindOpts}</select>
    <input id="npTopic" placeholder="Topic (e.g. Paging)" value="${esc(n.topic)}" maxlength="160" ${ro ? 'disabled' : ''} aria-label="Topic">
    <span class="np-refs">${(n.gate_refs || []).map((r, i) => `<span class="np-chip">GATE ${esc(r.y)}${r.s ? ' S' + esc(r.s) : ''}${r.q ? ' Q' + esc(r.q) : ''}<button data-np="delref" data-i="${i}" aria-label="Remove">×</button></span>`).join('')}<button class="np-ib" data-np="addref" title="Add GATE year and question number">+ GATE Q</button></span>
    <span class="np-tags">${(n.tags || []).map((t, i) => `<span class="np-chip tag">#${esc(t)}<button data-np="deltag" data-i="${i}" aria-label="Remove tag">×</button></span>`).join('')}<input id="npTag" placeholder="+ tag" maxlength="40" aria-label="Add tag"></span></div>
-  <div class="np-meta"><label>⏰ Reminder <input type="datetime-local" id="npRem" value="${remLocal}"></label><label>📅 Revise on <input type="date" id="npRev" value="${n.revise_on || ''}"></label><span>${[1, 3, 7].map(d => `<button class="np-ib" data-np="revin" data-d="${d}">+${d}d</button>`).join(' ')}</span></div></div>
+  <div class="np-meta"><label>⏰ Reminder <input type="datetime-local" id="npRem" value="${remLocal}"></label><label>📅 Revise on <input type="date" id="npRev" value="${n.revise_on || ''}"></label><span>${[1, 3, 7].map(d => `<button class="np-ib" data-np="revin" data-d="${d}">+${d}d</button>`).join(' ')}</span></div></div></div>
   <div class="np-tb np-print-hide" role="toolbar" aria-label="Formatting">
    <button data-c="undo" title="Undo (Ctrl+Z)">↶</button><button data-c="redo" title="Redo (Ctrl+Y)">↷</button><span class="sep"></span>
    <select data-c="block" aria-label="Text style"><option value="p">Normal</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Quote</option></select>
@@ -591,10 +604,10 @@ async function shareDialog() {
 }
 function authDialog(msg) {
   client().catch(() => toast('Could not reach the sync server. Check your connection.'));
-  dialog('Sign in to sync your notes', `${msg ? `<p class="note">${esc(msg)}</p>` : '<p class="note">Your notes stay private to your account and sync across your phone, laptop and tablet.</p>'}<label>Email</label><input name="e" type="email" autocomplete="email" required maxlength="200"><label>Password</label><input name="p" type="password" autocomplete="current-password" minlength="8" maxlength="72" required><p class="note">New here? Enter an email and a password (8+ characters) and choose <b>Create account</b>.</p>`, async f => {
+  dialog('Sign in to GATEForge', `${msg ? `<p class="note">${esc(msg)}</p>` : '<p class="note">Your progress, test results and notes stay private to your account and sync across your phone, laptop and tablet.</p>'}<label>Email</label><input name="e" type="email" autocomplete="email" required maxlength="200"><label>Password</label><input name="p" type="password" autocomplete="current-password" minlength="8" maxlength="72" required><p class="note">New here? Enter an email and a password (8+ characters) and choose <b>Create account</b>.</p>`, async f => {
     const e = f.e.value.trim(), p = f.p.value; valid(e, p); await client();
     const { error } = await sb.auth.signInWithPassword({ email: e, password: p }); if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Wrong email or password' : error.message);
-    toast('Signed in. Syncing your notes…');
+    toast('Signed in. Syncing your account…');
   }, { ok: 'Sign in', extra: '<button type="button" data-up>Create account</button><button type="button" data-fp>Forgot password</button>', init: (f, w) => {
     const err = m => { const x = $('.err', w); x.textContent = m; x.hidden = false; };
     $('[data-up]', w).onclick = async () => { try { const e = f.e.value.trim(), p = f.p.value; valid(e, p); await client(); const { data, error } = await sb.auth.signUp({ email: e, password: p, options: { emailRedirectTo: location.origin + '/' } }); if (error) throw error; if (data.session) { toast('Account created'); w.remove(); } else { $('form', w).innerHTML = `<h3>Check your email</h3><p>We sent a confirmation link to <b>${esc(e)}</b>. Open it on this device, then come back here.</p><div class="acts"><button type="button" onclick="this.closest('.np-dlg').remove()">OK</button></div>`; } } catch (x) { err(x.message || String(x)); } };
@@ -659,6 +672,7 @@ function bindGlobal() {
       case 'flag': { NP.flush(); n[t.dataset.f] = !n[t.dataset.f]; await put(n); t.classList.toggle('on', n[t.dataset.f]); paintSide(); paintList(); toast({ pinned: n.pinned ? 'Pinned' : 'Unpinned', important: n.important ? 'Marked as Important' : 'Removed from Important', last_minute: n.last_minute ? 'Added to Last-minute revision' : 'Removed from Last-minute revision' }[t.dataset.f]); return; }
       case 'more': return moreMenu(t);
       case 'share': return shareDialog();
+      case 'meta': { NP.flush(); st.meta = !st.meta; try { localStorage.np_meta = st.meta ? '1' : '0'; } catch (e) {} paintEditor(); return; }
       case 'fs': return toggleFs();
       case 'theme': if (window.setTheme) { NP.flush(); const r = document.documentElement; const dark = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches); window.setTheme(dark ? 'light' : 'dark'); } return;
       case 'addref': return refDialog();
@@ -672,7 +686,7 @@ function bindGlobal() {
       case 'addcat': return addCatDialog();
       case 'settings': return settingsDialog();
       case 'signin': return authDialog();
-      case 'signout': { NP.flush(); await syncNow(); const left = visible().filter(x => x._dirty).length; const go = async () => { await sb.auth.signOut(); toast('Signed out'); }; if (left) return dialog('Sign out?', `<p>${left} note${left > 1 ? 's have' : ' has'} not synced yet (you seem to be offline). Signing out now removes ${left > 1 ? 'them' : 'it'} from this device.</p>`, go, { ok: 'Sign out anyway' }); return go(); }
+      case 'signout': { NP.flush(); await syncNow(); const left = visible().filter(x => x._dirty).length; const go = async () => { if (window.GFAcctFlush) await window.GFAcctFlush(); await sb.auth.signOut(); toast('Signed out'); }; if (left) return dialog('Sign out?', `<p>${left} note${left > 1 ? 's have' : ' has'} not synced yet (you seem to be offline). Signing out now removes ${left > 1 ? 'them' : 'it'} from this device.</p>`, go, { ok: 'Sign out anyway' }); return go(); }
       case 'syncnow': return syncNow(true);
     }
   });
@@ -744,6 +758,7 @@ NP.open = function (id) { if (st.notes.has(id)) { st.sel = id; st.view = 'all'; 
 NP.unmount = function () { NP.flush(); st.root = null; closeMenu(); };
 NP.bg = async function () { try { await loadLocal(); startReminders(); if (localStorage.getItem('gf-notes-auth')) client().catch(() => {}); } catch (e) {} };
 NP.auth = async function () { await loadLocal(); await client(); };
+NP.signin = async function () { await loadLocal(); authDialog(); };
 NP.mountShared = async function (root, token) {
   root.innerHTML = '<div class="np-empty">Loading shared note…</div>';
   try {

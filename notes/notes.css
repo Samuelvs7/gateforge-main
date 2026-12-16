@@ -156,3 +156,13 @@
 
 @media(max-width:1500px) and (min-width:961px){.np{grid-template-columns:236px 280px minmax(0,1fr)}.np-brand{font-size:16px;gap:8px;padding-left:12px;padding-right:8px}.np-brand i{width:28px;height:28px}}
 @media(max-width:1180px) and (min-width:961px){.np{grid-template-columns:220px 250px minmax(0,1fr)}.np-brand{font-size:15px}}
+
+/* compact editor header: details folded */
+.np-details[hidden]{display:none!important}
+.np-sum{display:block;width:100%;text-align:left;background:transparent!important;border:0!important;box-shadow:none!important;padding:2px 0 4px!important;margin:0;min-height:0;height:auto;font:500 12.5px Inter,sans-serif;color:var(--np-mute)!important;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np-sum em{font-style:normal;color:var(--np-acc);margin-left:4px}
+.np-sum:hover em{text-decoration:underline}
+.np-ehead:has(.np-sum){padding-bottom:4px}
+.np-tb{gap:2px;padding:6px 14px}
+.np-tb button{min-width:30px;padding:0 6px}
+.np-tb .sep{margin:0 2px}
